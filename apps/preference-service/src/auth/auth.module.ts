@@ -3,14 +3,16 @@ import { ConfigModule, ConfigService } from "@nestjs/config";
 import { JwtModule } from "@nestjs/jwt";
 import { ParticipantTokenGuard } from "./participant-token.guard";
 import { ParticipantTokenService } from "./participant-token.service";
+import { AccountTokenService } from "./account-token.service";
+import { PreferencesAuthGuard } from "./preferences-auth.guard";
 
 /**
- * Registers participant-token verification for this service.
+ * Registers token verification for this service.
  *
- * Participant tokens only: this service is called by a participant changing
- * their own accessibility settings, and it never verifies account tokens, so it
- * has no JWT_SECRET and no Passport strategy. Without this module the
- * preferences controller has no guard to stand behind.
+ * Participant tokens are verified with PARTICIPANT_TOKEN_SECRET and account
+ * tokens with JWT_SECRET (per-call in AccountTokenService, since one
+ * JwtModule instance serves both). The global ConfigModule from AppModule
+ * provides JWT_SECRET; it must be set alongside PARTICIPANT_TOKEN_SECRET.
  */
 @Module({
   imports: [
@@ -23,7 +25,18 @@ import { ParticipantTokenService } from "./participant-token.service";
       }),
     }),
   ],
-  providers: [ParticipantTokenService, ParticipantTokenGuard],
-  exports: [ParticipantTokenService, ParticipantTokenGuard, JwtModule],
+  providers: [
+    ParticipantTokenService,
+    AccountTokenService,
+    ParticipantTokenGuard,
+    PreferencesAuthGuard,
+  ],
+  exports: [
+    ParticipantTokenService,
+    AccountTokenService,
+    ParticipantTokenGuard,
+    PreferencesAuthGuard,
+    JwtModule,
+  ],
 })
 export class AuthModule {}

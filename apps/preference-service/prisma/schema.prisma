@@ -22,17 +22,60 @@ enum AccessibilityChannel {
 
 /// A participant's accessibility preferences for a specific session.
 /// One row per (session, participant) pair.
+///
+/// `participantId` is the session-service SessionParticipant id when written
+/// with a participant token. When written with an account token before or
+/// during a session it is the identity-service user id instead — both are
+/// opaque canonical ids for the same person in this service's eyes, and the
+/// summary endpoint only counts rows.
 model AccessibilityPreference {
-  id                       String   @id @default(cuid())
-  sessionId                String
-  participantId            String
-  channels                 AccessibilityChannel[]
-  captionLanguage          String?
+  id                        String                 @id @default(cuid())
+  sessionId                 String
+  participantId             String
+  channels                  AccessibilityChannel[]
+  captionLanguage           String?
   translationTargetLanguage String?
-  signLanguage             String   @default("ASL")  // ADR-0002: ASL only for MVP
-  createdAt                DateTime @default(now())
-  updatedAt                DateTime @updatedAt
+  signLanguage              String                 @default("ASL") // ASL only for MVP (ADR-0002); other sign languages are stored when the client sends them
+  customProfile             Json?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
 
   @@unique([sessionId, participantId])
+  @@index([sessionId])
   @@map("accessibility_preferences")
+}
+
+/// A signed-in user's durable, cross-session accessibility profile, keyed by
+/// identity-service user id (no FK by design, per ADR-0003). Written with an
+/// account token; a session-scoped override layers on top of it.
+model UserPreference {
+  id                        String                 @id @default(cuid())
+  userId                    String                 @unique
+  channels                  AccessibilityChannel[]
+  captionLanguage           String?
+  translationTargetLanguage String?
+  signLanguage              String                 @default("ASL")
+  customProfile             Json?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
+
+  @@map("user_preferences")
+}
+
+/// Presenter-seeded accessibility defaults for a session (the wizard's
+/// Accessibility step), applied underneath a participant's own global profile
+/// and session override. One row per session.
+model SessionPreferenceDefault {
+  id                        String                 @id @default(cuid())
+  sessionId                 String                 @unique
+  channels                  AccessibilityChannel[]
+  captionLanguage           String?
+  translationTargetLanguage String?
+  signLanguage              String                 @default("ASL")
+  customProfile             Json?
+  createdBy                 String?
+  createdAt                 DateTime               @default(now())
+  updatedAt                 DateTime               @updatedAt
+
+  @@map("session_preference_defaults")
 }
