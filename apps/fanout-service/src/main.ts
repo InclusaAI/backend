@@ -21,11 +21,25 @@ async function bootstrap() {
   // never run on SIGTERM.
   app.enableShutdownHooks();
 
+  // CORS_ORIGINS is a comma-separated allow-list; a `*` entry such as
+  // https://*.inclusa.ai becomes a regex so credentials reflect per-origin.
+  // The same list gates both HTTP CORS and the Socket.IO handshake, which is
+  // what lets presenter/audience apps on their own origins open sockets.
   const corsOrigins = config
-    .get<string>("CORS_ORIGINS", "http://localhost:3000")
+    .get<string>(
+      "CORS_ORIGINS",
+      "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004",
+    )
     .split(",")
     .map((origin) => origin.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .map((origin) =>
+      origin.includes("*")
+        ? new RegExp(
+            `^${origin.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, ".*")}$`,
+          )
+        : origin,
+    );
 
   app.enableCors({ origin: corsOrigins, credentials: true });
 

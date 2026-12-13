@@ -180,10 +180,12 @@ export class StudioService {
     if (!session) throw new NotFoundException("Session not found.");
 
     const displayStatus = { ...dto, updatedAt: new Date().toISOString() };
-    return this.prisma.session.update({
+    const updated = await this.prisma.session.update({
       where: { id },
       data: { displayStatus },
     });
+    this.sessions.announceStatus(updated);
+    return updated;
   }
 
   /** Scoped, read-only token for a remote display machine or Smart TV. */
@@ -227,10 +229,12 @@ export class StudioService {
 
   async updateLowerThird(userId: string, id: string, dto: UpdateLowerThirdDto) {
     const session = await this.sessions.requireOwned(userId, id);
-    return this.prisma.session.update({
+    const updated = await this.prisma.session.update({
       where: { id: session.id },
       data: { lowerThird: { ...dto } },
     });
+    this.sessions.announceStatus(updated);
+    return updated;
   }
 
   async updateNotes(userId: string, id: string, dto: UpdateNotesDto) {
@@ -351,10 +355,12 @@ export class StudioService {
       updatedAt: new Date().toISOString(),
     };
 
-    return this.prisma.session.update({
+    const updated = await this.prisma.session.update({
       where: { id: session.id },
       data: { liveState },
     });
+    this.sessions.announceStatus(updated);
+    return updated;
   }
 
   private defined<T extends object>(dto: T): Record<string, unknown> {

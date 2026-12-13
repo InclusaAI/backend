@@ -1,9 +1,12 @@
 # fanout-service
 
-Delivers live captions over WebSocket to the participants who want them.
+Delivers live captions, sign-language avatar poses, session control state and
+audience interactions over WebSocket.
 
 ```
 ai-services -> ai.transcript.segment (Kafka) -> fanout-service -> socket.io -> clients
+session-service -> session.updated / session.participant.updated (Kafka) -------^
+presenter/display sockets -> pose, captions, control relays -------------------^
 ```
 
 It holds no database. Participant state lives in Redis, and socket.io runs over
@@ -29,10 +32,86 @@ const socket = io("http://localhost:3004", {
 });
 ```
 
-A connection with no token, an expired one, an account token, or a token for a
+A connection with no token, an expired or wrongly-signed one, or a token for a
 session that has ended is refused with `connect_error`.
 
-### 3. Receive captions
+Presenter sockets (studio, control-room, public display) may instead present:
+
+- a **display token** from `POST /sessions/{id}/display-token` on
+  session-service — a participant token scoped to that one session; or
+- a **presenter account token** (identity-service JWT with a
+  `presenter`/`admin` role). Include `auth: { token, sessionId }` to bind the
+  session immediately, or bind it with the first `subscribe` message. Audience
+  account tokens are refused on this socket.
+
+### 3. Channels and the envelope protocol
+
+Every session-scoped stream is a channel `session:{sessionId}:{kind}`:
+
+| Kind | Carries |
+|---|---|
+| `captions` | `caption:chunk` envelopes (and the legacy flat `transcript.segment`) |
+| `pose` | `pose:frame` avatar keypoints at ~30fps |
+| `control` | `broadcast:status`, `slide:changed`, `lowerThird:updated`, `display:status`, `display:command` |
+| `interactions` | `qa:received`, `reaction:received`, `hand:raised` |
+| `presence` | `presence:update` counters |
+
+Participant and display sockets join `presence`/`control`/`interactions`
+automatically, plus `captions`/`pose` when those accessibility features are on
+for the participant. Explicit subscription is always available and is how a
+presenter account socket binds its session:
+
+```js
+socket.emit("subscribe", { channel: `session:${sessionId}:control` }, (ack) => {
+  // { subscribed: true, channel, sessionId, kind }
+});
+```
+
+Subscribing to another session than the socket's bound session is refused in
+the ack. Subscribing to `captions`/`pose` while that feature is disabled for
+the participant is also refused in the ack; turning it on later (via
+session-service) joins the room automatically. `unsubscribe` mirrors this.
+
+Server-to-client messages (except the legacy caption event) use one envelope:
+
+```json
+{ "channel": "session:{sessionId}:control", "event": "broadcast:status",
+  "timestamp": 1796220005000,
+  "data": { "status": "live", "activeScene": "camera-full",
+            "phaseState": { "phase": "live", "phaseStartedAt": 1796220005000,
+                            "elapsedBaseSeconds": 0, "overlayTotalSeconds": 300,
+                            "autoAdvance": true } } }
+```
+
+`presence:update` data is `{ activeViewers, joinedCount, peakViewers,
+raisedHandsCount, questionsCount, reactionsCount }`, rebroadcast whenever a
+socket connects/disconnects or a counter changes. `joinedCount` counts
+distinct participants seen via `session.participant.updated` (display devices
+excluded).
+
+Client-to-server messages:
+
+| Event | Who | Payload | Effect |
+|---|---|---|---|
+| `reaction:send` | audience | `{ sessionId, emoji, timestamp? }` | counted; `reaction:received` to interactions room (except sender) |
+| `qa:submit` | audience | `{ sessionId, text, authorName? }` | stored (last 200/session in Redis), counted; `qa:received` except sender; ack carries the stored question |
+| `hand:raise` / `raise-hand` | audience | `{ sessionId, raised? }` | raised-hands set; `hand:raised` + presence |
+| `pose:frame` | presenter/display only | `{ frameIndex, fps, keypoints[] }` | relayed to the pose room except sender |
+| `caption:chunk` | presenter/display only | `{ text, isFinal?, language?, speakerId?, … }` | relayed as both caption events, except sender |
+| `broadcast:status` | presenter/display only | `{ status, activeScene?, phaseState? }` | relayed on control |
+| `display:command`, `studio:sync` | presenter/display only | `{ action?, broadcastMode?, cameraEnabled?, cameraResolution?, frameRate?, phaseState? }` | relayed as `display:command` on control |
+| `display:status` | display/presenter only | `{ open, isFullscreen, location, deviceLabel, screenLabel, resolution?, externalConnected, cameraActive?, sourceType? }` (`cameraSource` accepted) | relayed on control |
+| `slide:changed` | presenter/display only | `{ slideIndex, totalSlides?, slideUrl? }` | relayed on control |
+| `lowerThird:updated` | presenter/display only | `{ enabled, speakerName?, speakerRole?, organization? }` | relayed on control |
+
+The same control state also arrives authoritatively from Kafka:
+session-service publishes `session.updated` (status, phase state, slide,
+lower-third, display status) on lifecycle changes, slide/scene/lower-third
+sync and display-status reports, and fanout re-emits it to the control room.
+Clients should treat either path as a state replace, not an append, so a
+client that both emits and receives an update converges.
+
+### 4. Receive captions
 
 ```js
 socket.on("transcript.segment", (segment) => {
@@ -48,7 +127,7 @@ segment you already hold rather than appending it; `sequence` gives the order.
 was speaking and that person gave a name. ai-services identifies a speaker by
 participant id; this service attaches the name.
 
-### 4. Turning captions on and off
+### 5. Turning captions on and off
 
 Call `PATCH /sessions/participants/me` on session-service with the
 `participantToken`:
@@ -69,7 +148,7 @@ starts or stops on the open socket, with no reconnection. Signed-in users who
 want the change remembered for future sessions should set it through
 preference-service instead, which also feeds through to the open socket.
 
-### 5. Reconnecting
+### 6. Reconnecting
 
 Let socket.io reconnect by itself and **do not create a new socket**. The
 connection is restored with the captions missed while it was gone:
@@ -138,6 +217,11 @@ with `LOAD_MAX_P95_MS`.
   fresh and those captions are lost.
 - Delivery is at-most-once: there is no replay for a client that was never
   connected.
-- MVP relays captions only. Avatar and gesture fan-out are deferred (issue #5).
+- Pose frames are relayed from presenter/display sockets; there is no Kafka
+  pose contract yet, so an ai-services pose pipeline would publish through a
+  socket (or a future `ai.pose.frame` topic consumed like captions).
+- Presence counters are operational counts kept in Redis (active sockets,
+  distinct joined participants, cumulative reactions/questions), not a
+  billing roster: session-service owns the authoritative participant list.
 - The `ai.transcript.segment` schema in `libs/kafka-contracts` is the backend's
   proposal until ai-services confirms it.

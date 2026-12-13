@@ -14,6 +14,7 @@ import {
   SESSION_ENDED_EVENT,
   SESSION_PARTICIPANT_UPDATED_EVENT,
   SESSION_PARTICIPANT_UPDATED_SCHEMA_VERSION,
+  SESSION_UPDATED_EVENT,
   SessionParticipantUpdatedPayload,
   TranscriptSegmentPayload,
 } from "@inclusaai/kafka-contracts";
@@ -124,6 +125,33 @@ function connected(socket: Socket): Promise<void> {
     socket.once("connect", () => resolve());
     socket.once("connect_error", (error) => reject(error));
   });
+}
+
+function waitForEvent(socket: any, event: string, timeoutMs = 8000): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error(`Timed out waiting for ${event}`)),
+      timeoutMs,
+    );
+    socket.once(event, (value: any) => {
+      clearTimeout(timer);
+      resolve(value);
+    });
+  });
+}
+
+function emitAck(socket: any, event: string, payload: any): Promise<any> {
+  return new Promise((resolve) => {
+    socket.emit(event, payload, (response: any) => resolve(response));
+  });
+}
+
+function presenterToken(role = "presenter"): string {
+  return jwt.sign(
+    { sub: unique("presenter"), email: "presenter@test.com", role, name: "Ahmed" },
+    process.env.JWT_SECRET as string,
+    { expiresIn: "1h" },
+  );
 }
 
 /** snake_case, as ai-services publishes it. */
@@ -380,6 +408,137 @@ describe("Fanout (e2e)", () => {
       expect(socket.received.map((s) => s.text)).toEqual([
         "cross-instance toggle",
       ]);
+    });
+  });
+
+  describe("protocol (gap section 3)", () => {
+    it("accepts a presenter account token and fans out session.updated as broadcast:status + slide:changed", async () => {
+      const sessionId = unique("session-live");
+      const audience = connect(PORT_A, tokenFor(unique("p-aud"), sessionId, true));
+      const presenter = io(`http://localhost:${PORT_A}`, {
+        transports: ["websocket"],
+        auth: { token: presenterToken(), sessionId },
+        reconnection: false,
+      });
+      sockets.push(presenter);
+      await Promise.all([connected(audience), connected(presenter)]);
+
+      const statusPromise = waitForEvent(audience, "broadcast:status");
+      const slidePromise = waitForEvent(audience, "slide:changed");
+      const presenterStatusPromise = waitForEvent(presenter, "broadcast:status");
+
+      await producer.send({
+        topic: SESSION_UPDATED_EVENT,
+        messages: [
+          {
+            key: sessionId,
+            value: JSON.stringify({
+              sessionId,
+              status: "live",
+              activeScene: "camera-full",
+              phaseState: {
+                phase: "live",
+                phaseStartedAt: Date.now(),
+                elapsedBaseSeconds: 0,
+                overlayTotalSeconds: null,
+                autoAdvance: true,
+              },
+              slide: { slideIndex: 3, totalSlides: 10 },
+            }),
+          },
+        ],
+      });
+
+      const [status, slide, presenterStatus] = await Promise.all([
+        statusPromise,
+        slidePromise,
+        presenterStatusPromise,
+      ]);
+      expect(status).toMatchObject({
+        channel: `session:${sessionId}:control`,
+        event: "broadcast:status",
+        data: { status: "live", activeScene: "camera-full" },
+      });
+      expect(slide.data).toMatchObject({ slideIndex: 3, totalSlides: 10 });
+      expect(presenterStatus.data.status).toBe("live");
+    });
+
+    it("relays pose:frame from the display socket to pose subscribers, excluding the sender", async () => {
+      const sessionId = unique("session-pose");
+      const audience = connect(PORT_A, tokenFor(unique("p-pose"), sessionId, false));
+      const display = io(`http://localhost:${PORT_A}`, {
+        transports: ["websocket"],
+        auth: { token: tokenFor(`display:${sessionId}`, sessionId, true) },
+        reconnection: false,
+      });
+      sockets.push(display);
+      await Promise.all([connected(audience), connected(display)]);
+
+      const posePromise = waitForEvent(audience, "pose:frame");
+      let displayPoseCount = 0;
+      display.on("pose:frame", () => displayPoseCount++);
+
+      const ack = await emitAck(display, "pose:frame", {
+        frameIndex: 7,
+        fps: 30,
+        keypoints: [{ x: 0.5, y: 0.4 }],
+      });
+      expect(ack.relayed).toBe(true);
+
+      const pose = await posePromise;
+      expect(pose).toMatchObject({
+        channel: `session:${sessionId}:pose`,
+        data: { frameIndex: 7, fps: 30 },
+      });
+      await settle(300);
+      expect(displayPoseCount).toBe(0);
+    });
+
+    it("refuses control publishing from an audience socket", async () => {
+      const sessionId = unique("session-guard");
+      const audience = connect(PORT_A, tokenFor(unique("p-guard"), sessionId, true));
+      await connected(audience);
+
+      const ack = await emitAck(audience, "slide:changed", { slideIndex: 1 });
+      expect(ack.relayed).toBe(false);
+    });
+
+    it("relays reactions and questions and counts them in presence:update", async () => {
+      const sessionId = unique("session-interact");
+      const a = connect(PORT_A, tokenFor(unique("p-a2"), sessionId, true));
+      const b = connect(PORT_A, tokenFor(unique("p-b2"), sessionId, true));
+      await Promise.all([connected(a), connected(b)]);
+
+      const presenceEvents: any[] = [];
+      b.on("presence:update", (event: any) => presenceEvents.push(event));
+
+      const reactionPromise = waitForEvent(b, "reaction:received");
+      const reactionAck = await emitAck(a, "reaction:send", {
+        sessionId,
+        emoji: "👏",
+        timestamp: Date.now(),
+      });
+      expect(reactionAck.accepted).toBe(true);
+      const reaction = await reactionPromise;
+      expect(reaction.data.emoji).toBe("👏");
+
+      const questionPromise = waitForEvent(b, "qa:received");
+      const questionAck = await emitAck(a, "qa:submit", {
+        sessionId,
+        text: "How does low-latency pose generation handle acronyms?",
+        authorName: "Sarah J.",
+      });
+      expect(questionAck.accepted).toBe(true);
+      const question = await questionPromise;
+      expect(question.data.text).toContain("acronyms");
+
+      await settle(1200);
+      expect(
+        presenceEvents.some((e) => e.data.reactionsCount >= 1),
+      ).toBe(true);
+      expect(
+        presenceEvents.some((e) => e.data.questionsCount >= 1),
+      ).toBe(true);
     });
   });
 

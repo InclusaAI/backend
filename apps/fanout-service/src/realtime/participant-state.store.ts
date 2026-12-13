@@ -90,4 +90,109 @@ export class ParticipantStateStore {
   async isSessionEnded(sessionId: string): Promise<boolean> {
     return (await this.redis.exists(endedKey(sessionId))) === 1;
   }
+
+  // ---------------------------------------------------------------------------
+  // Presence counters (presence:update)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * A socket opened for this session. Presenter/display sockets count as
+   * viewers too; the numbers are operational, not a billed roster.
+   */
+  async connectionOpened(sessionId: string): Promise<void> {
+    const key = presenceKey(sessionId);
+    const active = Number(await this.redis.hIncrBy(key, "activeViewers", 1));
+    const peak = Number((await this.hash(key)).peakViewers ?? 0);
+    if (active > peak) {
+      await this.redis.hSet(key, { peakViewers: String(active) });
+    }
+    await this.redis.expire(key, TTL_SECONDS);
+  }
+
+  async connectionClosed(sessionId: string): Promise<void> {
+    const key = presenceKey(sessionId);
+    const current = Number((await this.hash(key)).activeViewers ?? 0);
+    if (current > 0) {
+      await this.redis.hIncrBy(key, "activeViewers", -1);
+      await this.redis.expire(key, TTL_SECONDS);
+    }
+  }
+
+  /**
+   * Records a distinct joined participant. Display-device sockets
+   * (`display:{sessionId}`) are not audience members and are excluded.
+   */
+  async participantJoined(sessionId: string, participantId: string): Promise<void> {
+    if (participantId.startsWith("display:")) return;
+    const key = participantsKey(sessionId);
+    await this.redis.sAdd(key, participantId);
+    await this.redis.expire(key, TTL_SECONDS);
+  }
+
+  async addReaction(sessionId: string): Promise<void> {
+    const key = presenceKey(sessionId);
+    await this.redis.hIncrBy(key, "reactionsCount", 1);
+    await this.redis.expire(key, TTL_SECONDS);
+  }
+
+  async addQuestion(sessionId: string, question: Record<string, unknown>): Promise<void> {
+    const key = questionsKey(sessionId);
+    await this.redis.lPush(key, JSON.stringify(question));
+    await this.redis.lTrim(key, 0, 199);
+    await this.redis.expire(key, TTL_SECONDS);
+    await this.redis.hIncrBy(presenceKey(sessionId), "questionsCount", 1);
+  }
+
+  async setHandRaised(
+    sessionId: string,
+    participantId: string,
+    raised: boolean,
+  ): Promise<void> {
+    const key = handsKey(sessionId);
+    if (raised) {
+      await this.redis.sAdd(key, participantId);
+    } else {
+      await this.redis.sRem(key, participantId);
+    }
+    await this.redis.expire(key, TTL_SECONDS);
+  }
+
+  async getPresence(sessionId: string): Promise<PresenceCounts> {
+    const [hash, joinedCount, raisedHandsCount] = await Promise.all([
+      this.hash(presenceKey(sessionId)),
+      this.redis.sCard(participantsKey(sessionId)),
+      this.redis.sCard(handsKey(sessionId)),
+    ]);
+    const num = (value: string | undefined) => Number(value ?? 0) || 0;
+
+    return {
+      activeViewers: num(hash.activeViewers),
+      joinedCount: Number(joinedCount),
+      peakViewers: Math.max(num(hash.peakViewers), num(hash.activeViewers)),
+      raisedHandsCount: Number(raisedHandsCount),
+      questionsCount: num(hash.questionsCount),
+      reactionsCount: num(hash.reactionsCount),
+    };
+  }
 }
+
+export interface PresenceCounts {
+  activeViewers: number;
+  joinedCount: number;
+  peakViewers: number;
+  raisedHandsCount: number;
+  questionsCount: number;
+  reactionsCount: number;
+}
+
+const presenceKey = (sessionId: string): string =>
+  `fanout:session:${sessionId}:presence`;
+
+const participantsKey = (sessionId: string): string =>
+  `fanout:session:${sessionId}:participants`;
+
+const handsKey = (sessionId: string): string =>
+  `fanout:session:${sessionId}:hands`;
+
+const questionsKey = (sessionId: string): string =>
+  `fanout:session:${sessionId}:questions`;

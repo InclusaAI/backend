@@ -6,10 +6,11 @@ import {
 } from "@inclusaai/shared-types";
 
 /**
- * Verifies the participant tokens session-service issues on join.
+ * Verifies the participant tokens session-service issues on join (and its
+ * display tokens, whose subject is `display:{sessionId}`).
  *
- * This service never verifies account tokens: its JwtModule is configured with
- * PARTICIPANT_TOKEN_SECRET, and the audience check rejects anything else.
+ * Signed with PARTICIPANT_TOKEN_SECRET, never JWT_SECRET, and audience-checked:
+ * presenter account tokens are verified separately by AccountTokenService.
  */
 @Injectable()
 export class ParticipantTokenService {
