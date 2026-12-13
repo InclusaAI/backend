@@ -7,6 +7,7 @@ import { AuthModule } from "./auth/auth.module";
 import { PrismaModule } from "./prisma/prisma.module";
 import { PresentationsModule } from "./presentations/presentations.module";
 import { SessionsModule } from "./sessions/sessions.module";
+import { FilesModule } from "./files/files.module";
 
 @Module({
   imports: [
@@ -19,6 +20,7 @@ import { SessionsModule } from "./sessions/sessions.module";
     }),
     AuthModule,
     PrismaModule,
+    FilesModule,
     PresentationsModule,
     SessionsModule,
   ],

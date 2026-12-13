@@ -31,4 +31,14 @@ export class JoinSessionDto {
   @IsString()
   @MaxLength(80)
   displayName?: string;
+
+  @ApiPropertyOptional({
+    example: "4821",
+    description:
+      "Only required when the presenter protected the session with a passcode.",
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  passcode?: string;
 }

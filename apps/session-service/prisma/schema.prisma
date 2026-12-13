@@ -25,7 +25,9 @@ enum CommunicationMode {
 model Presentation {
   id             String   @id @default(cuid())
   name           String
+  category       String?
   slideMetadata  Json // Metadata about slides, e.g. URLs and ordering
+  sourceFileUrl  String? // Original .pptx/.pdf upload; slides are rendered downstream
   organizationId String // identity-service organization; no FK by design
   ownerId        String // identity-service user; no FK by design
   createdAt      DateTime @default(now())
@@ -38,25 +40,84 @@ model Presentation {
   @@map("presentations")
 }
 
+// A session is both the live broadcast and the presenter's draft of it. The
+// wizard creates it as a draft immediately (POST /sessions) and autosaves into
+// it, so `presentationId` is optional: a draft may not have picked a deck yet.
 model Session {
   id                String            @id @default(cuid())
-  presentationId    String
-  userId            String // The presenter who started the session
-  communicationMode CommunicationMode
+  presentationId    String?
+  userId            String // The presenter who owns the session
+  organizationId    String?
+  communicationMode CommunicationMode @default(SPEECH)
   joinCode          String?           @unique // Short, user-friendly code to join
   qrPayload         String? // Payload for generating a QR code
-  status            String            @default("PENDING") // PENDING, ACTIVE, ENDED
+  status            String            @default("draft") // draft, scheduled, pre_live, countdown, live, paused, closing, ended, archived (legacy: PENDING, ACTIVE, ENDED)
   createdAt         DateTime          @default(now())
   startedAt         DateTime?
   endedAt           DateTime?
   updatedAt         DateTime          @updatedAt
 
-  presentation Presentation         @relation(fields: [presentationId], references: [id])
+  // Presentation / session details (wizard steps 1-2)
+  title              String   @default("")
+  subtitle           String   @default("")
+  description        String   @default("")
+  category           String   @default("")
+  location           String   @default("")
+  isVirtual          Boolean  @default(false)
+  tags               String[] @default([])
+  coverImageUrl      String?
+  broadcastType      String   @default("camera-broadcast")
+  scheduleType       String   @default("now") // now | later
+  scheduledDate      String?
+  scheduledTime      String?
+  scheduledAt        DateTime?
+  durationMin        Int      @default(60)
+  durationSec        Int      @default(0)
+  selectedPresentationId String?
+  additionalSources  String[] @default([])
+  virtualBackground  Json?
+  lowerThird         Json?
+  broadcastFlowDefaults Json?
+  accessibility      Json?
+  communicationModeLabel String?
+  aiEngine           String?
+  primaryLanguage    String?
+  autoDetectLanguage Boolean  @default(true)
+  displayBranding    Json?
+
+  // Audience access (step 5)
+  allowAudience     Boolean @default(true)
+  requireApproval   Boolean @default(false)
+  maxParticipants   Int?
+  passcodeEnabled   Boolean @default(false)
+  passcode          String?
+  waitingRoomEnabled Boolean @default(false)
+  archived          Boolean @default(false)
+
+  // Live lifecycle / display phase state
+  phaseStartedAt      DateTime?
+  pausedAt            DateTime?
+  closingEndsAt       DateTime?
+  elapsedBaseSeconds  Int      @default(0)
+  overlayTotalSeconds Int?
+  autoAdvance         Boolean  @default(true)
+  displayStatus       Json?
+  liveState           Json?
+  notes               Json?
+  configure           Json?
+  displayConfig       Json?
+  analytics           Json?
+
+  presentation Presentation?         @relation(fields: [presentationId], references: [id])
   joinTokens   JoinToken[]
   participants SessionParticipant[]
+  speakers     SessionSpeaker[]
+  media        SessionMedia[]
+  questions    SessionQuestion[]
 
   @@index([userId])
   @@index([status])
+  @@index([archived])
   @@map("sessions")
 }
 
@@ -71,9 +132,12 @@ model SessionParticipant {
   id              String    @id @default(cuid())
   sessionId       String
   userId          String? // null for anonymous participants who joined by code
-  displayName     String?
+  displayName     String? 
   captionsEnabled Boolean   @default(false)
   avatarEnabled   Boolean   @default(true)
+  status          String    @default("admitted") // admitted | waiting_approval | denied
+  handRaised      Boolean   @default(false)
+  muted           Boolean   @default(false)
   joinedAt        DateTime  @default(now())
   leftAt          DateTime?
 
@@ -94,4 +158,62 @@ model JoinToken {
   session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 
   @@map("join_tokens")
+}
+
+// A presenter, co-presenter, panelist or moderator on a session. The owning
+// presenter is seeded as the first "Host" when the draft is created.
+model SessionSpeaker {
+  id               String   @id @default(cuid())
+  sessionId        String
+  userId           String?
+  name             String
+  email            String
+  role             String   @default("Presenter")
+  title            String?
+  company          String?
+  avatar           String?
+  invitationStatus String   @default("accepted") // accepted | pending | declined
+  order            Int      @default(0)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, email])
+  @@index([sessionId, order])
+  @@map("session_speakers")
+}
+
+// Audio/image/video files queued for a session (AdditionalSourcesSelector).
+model SessionMedia {
+  id           String   @id @default(cuid())
+  sessionId    String
+  name         String
+  type         String // audio | image | video
+  size         Int
+  url          String
+  thumbnailUrl String?
+  createdAt    DateTime @default(now())
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@map("session_media")
+}
+
+// Audience Q&A items submitted during a broadcast.
+model SessionQuestion {
+  id         String    @id @default(cuid())
+  sessionId  String
+  text       String
+  authorName String?
+  status     String    @default("open") // open | answered | dismissed
+  pinned     Boolean   @default(false)
+  createdAt  DateTime  @default(now())
+  answeredAt DateTime?
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+  @@map("session_questions")
 }
