@@ -21,6 +21,9 @@ coverage/
 .env.*
 !.env.example
 
+# Uploaded files (local FileStorageService; point UPLOAD_DIR at a volume in prod)
+uploads/
+
 # Logs
 *.log
 npm-debug.log*
