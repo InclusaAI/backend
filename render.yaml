@@ -167,7 +167,7 @@ envVarGroups:
       # Same broker as ai-services (Aiven), so one event bus serves both repos.
       # The variable names are the ones ai-services already uses.
       - key: KAFKA_BOOTSTRAP_SERVERS
-        value: kafka-9780174-imkargi-90f4.l.aivencloud.com:27345
+        value: kafka-e242179-inclusaai.l.aivencloud.com:20521
       - key: KAFKA_SECURITY_PROTOCOL
         value: SASL_SSL
       - key: KAFKA_SASL_MECHANISM
