@@ -1,6 +1,7 @@
-import { ApiProperty } from "@nestjs/swagger";
+import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
 import {
   IsEmail,
+  IsIn,
   IsNotEmpty,
   IsOptional,
   IsString,
@@ -36,4 +37,31 @@ export class SignUpDto {
   @IsOptional()
   @IsString()
   name?: string;
+
+  @ApiPropertyOptional({
+    enum: ["presenter", "audience"],
+    example: "presenter",
+    description:
+      "Account type for the onboarding flow. 'admin' cannot be self-provisioned; it is assigned out of band.",
+  })
+  @IsOptional()
+  @IsIn(["presenter", "audience"])
+  role?: "presenter" | "audience";
+
+  @ApiPropertyOptional({
+    enum: ["individual", "organization"],
+    example: "organization",
+    description: "Choose Workspace step: an individual workspace or a team organization.",
+  })
+  @IsOptional()
+  @IsIn(["individual", "organization"])
+  workspaceType?: "individual" | "organization";
+
+  @ApiPropertyOptional({
+    example: "Ahmed's Workspace",
+    description: "Organization name when workspaceType is 'organization'. Defaults to \"<name>'s Workspace\".",
+  })
+  @IsOptional()
+  @IsString()
+  workspaceName?: string;
 }

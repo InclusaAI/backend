@@ -1,4 +1,13 @@
-import { Controller, Post, Body, UseGuards, Req } from "@nestjs/common";
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  UseGuards,
+  Req,
+  Param,
+  Query,
+} from "@nestjs/common";
 import { OrganizationsService } from "./organizations.service";
 import { CreateOrganizationDto } from "./dto/create-organization.dto";
 import { JwtAuthGuard } from "@inclusaai/shared-auth";
@@ -30,5 +39,21 @@ export class OrganizationsController {
   ) {
     const userId = (req.user as any).userId;
     return this.organizationsService.create(createOrganizationDto, userId);
+  }
+
+  @Get(":organizationId/members")
+  @ApiOperation({
+    summary: "List/search organization members (requester must be a member)",
+  })
+  async members(
+    @Param("organizationId") organizationId: string,
+    @Query("q") query = "",
+    @Req() req: Request,
+  ) {
+    return this.organizationsService.listMembers(
+      organizationId,
+      (req.user as any).userId,
+      query,
+    );
   }
 }

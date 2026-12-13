@@ -197,9 +197,11 @@ envVarGroups:
 
       # --- Browser access ----------------------------------------------------
       # Comma-separated frontend origins. Without the real domains browsers are
-      # blocked even though curl works.
+      # blocked even though curl works. Local dev ports cover presenter (3002),
+      # audience/auth apps; https://*.inclusa.ai covers production (honoured as
+      # a wildcard by identity-service).
       - key: CORS_ORIGINS
-        sync: false
+        value: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://*.inclusa.ai
 
   # ---------------------------------------------------------------------------
   # Shared database credentials. Separate from backend-shared because only the
