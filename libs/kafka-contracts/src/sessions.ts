@@ -9,14 +9,48 @@ export interface SessionCreatedPayload {
   joinCode: string;
 }
 
-export interface SessionUpdatedPayload {
-  sessionId: string;
-  status: string;
-}
-
 export interface SessionEndedPayload {
   sessionId: string;
   endedAt: string;
+}
+
+/** Timed phase state for the public display (Lifecycle state machine). */
+export interface SessionPhaseStatePayload {
+  /** pre-live | countdown | live | break | closing */
+  phase: string;
+  /** Epoch milliseconds, or null before the phase starts. */
+  phaseStartedAt: number | null;
+  elapsedBaseSeconds: number;
+  overlayTotalSeconds: number | null;
+  autoAdvance: boolean;
+}
+
+export interface SessionSlidePayload {
+  slideIndex: number;
+  totalSlides?: number;
+  slideUrl?: string;
+}
+
+/**
+ * Published by session-service on draft autosave, lifecycle transitions,
+ * slide/scene/lower-third sync, configure changes and display-status reports.
+ *
+ * Consumed by fanout-service to emit `broadcast:status`, `slide:changed`,
+ * `lowerThird:updated` and `display:status` to session sockets. Optional
+ * fields are present only when the producer has them; `status` is always the
+ * authoritative lifecycle state (draft, scheduled, pre_live, countdown,
+ * live, paused, closing, ended, archived, plus legacy ACTIVE/ENDED rows).
+ */
+export interface SessionUpdatedPayload {
+  sessionId: string;
+  status: string;
+  activeScene?: string | null;
+  phaseState?: SessionPhaseStatePayload | null;
+  slide?: SessionSlidePayload | null;
+  lowerThird?: Record<string, unknown> | null;
+  displayStatus?: Record<string, unknown> | null;
+  /** ISO-8601. Consumers ignore an update older than the one they hold. */
+  updatedAt?: string;
 }
 
 export const SESSION_PARTICIPANT_UPDATED_EVENT =

@@ -6,7 +6,7 @@ import { createClient } from "redis";
 
 export interface RedisIoAdapterOptions {
   redisUrl: string;
-  corsOrigins: string[];
+  corsOrigins: Array<string | RegExp>;
   /**
    * Entries kept in the shared Redis stream. This bounds how far back a
    * reconnecting client can be caught up, so it has to hold well over

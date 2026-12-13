@@ -4,8 +4,10 @@ import {
   AI_TRANSCRIPT_SEGMENT_EVENT,
   SESSION_ENDED_EVENT,
   SESSION_PARTICIPANT_UPDATED_EVENT,
+  SESSION_UPDATED_EVENT,
   SessionEndedPayload,
   SessionParticipantUpdatedPayload,
+  SessionUpdatedPayload,
   TranscriptSegmentPayload,
 } from "@inclusaai/kafka-contracts";
 import { CaptionsGateway } from "./captions.gateway";
@@ -59,6 +61,7 @@ export class FanoutEventsController {
       language: segment.language,
       startMs: segment.start_ms,
       endMs: segment.end_ms,
+      ...(speakerId ? { speakerId } : {}),
       ...(speaker?.displayName ? { speakerName: speaker.displayName } : {}),
     });
   }
@@ -79,11 +82,65 @@ export class FanoutEventsController {
       return;
     }
 
-    await this.gateway.setCaptions(
+    await this.gateway.applyParticipantPreferences(
       event.sessionId,
       event.participantId,
       event.captionsEnabled,
+      event.avatarEnabled,
     );
+    await this.state.participantJoined(event.sessionId, event.participantId);
+    await this.gateway.broadcastPresence(event.sessionId);
+  }
+
+  /**
+   * Authoritative session state from session-service: lifecycle status/phase
+   * timers, the active slide, lower-third and public-display telemetry.
+   * session-service publishes this on every wizard autosave, lifecycle
+   * transition, slide/scene/lower-third sync and display-status report, so
+   * every display and audience client converges on the same state.
+   */
+  @EventPattern(SESSION_UPDATED_EVENT)
+  async handleSessionUpdated(
+    @Payload() event: SessionUpdatedPayload,
+  ): Promise<void> {
+    if (!event?.sessionId || typeof event.status !== "string") {
+      this.logger.warn("Discarded a session.updated event with no session or status");
+      return;
+    }
+
+    this.gateway.broadcastSessionStatus(event.sessionId, {
+      status: event.status,
+      activeScene: event.activeScene ?? null,
+      phaseState: event.phaseState,
+    });
+
+    if (
+      event.slide &&
+      typeof event.slide === "object" &&
+      typeof (event.slide as any).slideIndex === "number"
+    ) {
+      this.gateway.broadcastSlide(event.sessionId, event.slide as any);
+    }
+
+    if (event.lowerThird && typeof event.lowerThird === "object") {
+      this.gateway.broadcastLowerThird(
+        event.sessionId,
+        event.lowerThird as Record<string, unknown>,
+      );
+    }
+
+    if (event.displayStatus && typeof event.displayStatus === "object") {
+      this.gateway.broadcastDisplayStatus(
+        event.sessionId,
+        event.displayStatus as Record<string, unknown>,
+      );
+    }
+
+    if (event.status === "ended" || event.status === "ENDED") {
+      await this.state.markSessionEnded(event.sessionId);
+      await this.gateway.endSession(event.sessionId);
+      this.logger.log(`Closed connections for ended session ${event.sessionId}`);
+    }
   }
 
   @EventPattern(SESSION_ENDED_EVENT)

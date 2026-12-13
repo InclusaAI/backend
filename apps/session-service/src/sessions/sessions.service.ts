@@ -1378,11 +1378,52 @@ export class SessionsService implements OnModuleDestroy {
   }
 
   private publishSessionUpdated(session: Session): void {
+    const liveState = this.asRecord(session.liveState);
+    const slideRaw = this.asRecord(liveState?.slide);
+    const slide =
+      slideRaw && typeof slideRaw.slideIndex === "number"
+        ? {
+            slideIndex: slideRaw.slideIndex,
+            ...(typeof slideRaw.totalSlides === "number"
+              ? { totalSlides: slideRaw.totalSlides }
+              : {}),
+            ...(typeof slideRaw.slideUrl === "string"
+              ? { slideUrl: slideRaw.slideUrl }
+              : {}),
+          }
+        : null;
+
+    const phaseByStatus: Record<string, string> = {
+      pre_live: "pre-live",
+      paused: "break",
+      ended: "closing",
+      ENDED: "closing",
+    };
+
     const payload: SessionUpdatedPayload = {
       sessionId: session.id,
       status: session.status,
+      activeScene:
+        typeof liveState?.scene === "string" ? liveState.scene : null,
+      phaseState: {
+        phase: phaseByStatus[session.status] ?? session.status,
+        phaseStartedAt: session.phaseStartedAt?.getTime() ?? null,
+        elapsedBaseSeconds: session.elapsedBaseSeconds ?? 0,
+        overlayTotalSeconds: session.overlayTotalSeconds ?? null,
+        autoAdvance: session.autoAdvance ?? true,
+      },
+      slide,
+      lowerThird: this.asRecord(session.lowerThird),
+      displayStatus: this.asRecord(session.displayStatus),
+      updatedAt: session.updatedAt.toISOString(),
     };
     this.publish(SESSION_UPDATED_EVENT, payload, session.id);
+  }
+
+  private asRecord(value: unknown): Record<string, unknown> | null {
+    return value !== null && typeof value === "object" && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
   }
 
   /**
