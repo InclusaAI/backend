@@ -167,7 +167,7 @@ envVarGroups:
       # Same broker as ai-services (Aiven), so one event bus serves both repos.
       # The variable names are the ones ai-services already uses.
       - key: KAFKA_BOOTSTRAP_SERVERS
-        value: kafka-9780174-imkargi-90f4.l.aivencloud.com:27345
+        value: kafka-e242179-inclusaai.l.aivencloud.com:20521
       - key: KAFKA_SECURITY_PROTOCOL
         value: SASL_SSL
       - key: KAFKA_SASL_MECHANISM
@@ -197,9 +197,11 @@ envVarGroups:
 
       # --- Browser access ----------------------------------------------------
       # Comma-separated frontend origins. Without the real domains browsers are
-      # blocked even though curl works.
+      # blocked even though curl works. Local dev ports cover presenter (3002),
+      # audience/auth apps; https://*.inclusa.ai covers production (honoured as
+      # a wildcard by identity-service).
       - key: CORS_ORIGINS
-        sync: false
+        value: http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004,https://*.inclusa.ai
 
   # ---------------------------------------------------------------------------
   # Shared database credentials. Separate from backend-shared because only the

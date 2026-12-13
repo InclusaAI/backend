@@ -21,24 +21,39 @@ datasource db {
 }
 
 model User {
-  id        String   @id @default(cuid())
-  email     String   @unique
-  password  String
-  name      String?
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id               String    @id @default(cuid())
+  email            String    @unique
+  password         String
+  name             String?
+  role             String    @default("presenter") // presenter | audience | admin (admin is provisioned out of band)
+  title            String?
+  company          String?
+  avatarUrl        String?
+  isEmailVerified  Boolean   @default(false)
+  emailVerifiedAt  DateTime?
+  twoFactorEnabled Boolean   @default(false)
+  totpSecret       String? // AES-256-GCM ciphertext, never plaintext
+  googleSub        String?   @unique
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
 
-  memberships OrgMembership[]
-  invitations Invitation[]
+  memberships   OrgMembership[]
+  invitations   Invitation[]
+  refreshTokens RefreshToken[]
+  authTokens    AuthToken[]
 
   @@map("users")
 }
 
 model Organization {
-  id        String   @id @default(cuid())
-  name      String
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  id                  String    @id @default(cuid())
+  name                String
+  subscriptionPlanName String?
+  subscriptionRenewsAt DateTime?
+  storageUsedBytes    BigInt?
+  storageLimitBytes   BigInt?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
 
   memberships OrgMembership[]
   invitations Invitation[]
@@ -74,4 +89,44 @@ model Invitation {
   inviter        User         @relation(fields: [inviterId], references: [id])
 
   @@map("invitations")
+}
+
+// Opaque refresh tokens. Only their SHA-256 hash is stored, so a database
+// leak does not hand out live sessions. Rotated on every use; presenting a
+// revoked token revokes the user's whole token family (reuse detection).
+model RefreshToken {
+  id           String    @id @default(cuid())
+  userId       String
+  tokenHash    String    @unique
+  expiresAt    DateTime
+  revokedAt    DateTime?
+  replacedById String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+// Single-purpose credentials delivered out of band: 6-digit email
+// verification codes and password-reset tokens. Only hashes are stored.
+model AuthToken {
+  id         String    @id @default(cuid())
+  userId     String?
+  email      String
+  type       String // email_verification | password_reset
+  codeHash   String?
+  tokenHash  String?   @unique
+  attempts   Int       @default(0)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([email, type])
+  @@index([userId])
+  @@map("auth_tokens")
 }

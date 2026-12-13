@@ -1,6 +1,8 @@
 import { Module } from "@nestjs/common";
 import { AuthService } from "./auth.service";
 import { AuthController } from "./auth.controller";
+import { UsersController } from "./users.controller";
+import { MailerService } from "./mailer.service";
 import { PrismaModule } from "../prisma/prisma.module";
 import { JwtModule } from "@nestjs/jwt";
 import { ConfigModule, ConfigService } from "@nestjs/config";
@@ -21,7 +23,7 @@ import { JwtStrategy } from "@inclusaai/shared-auth";
       inject: [ConfigService],
     }),
   ],
-  controllers: [AuthController],
-  providers: [AuthService, JwtStrategy],
+  controllers: [AuthController, UsersController],
+  providers: [AuthService, MailerService, JwtStrategy],
 })
 export class AuthModule {}

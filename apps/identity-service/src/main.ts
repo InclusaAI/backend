@@ -23,12 +23,27 @@ async function bootstrap() {
     }),
   );
 
+  // CORS_ORIGINS is a comma-separated allow-list. An entry containing '*'
+  // (e.g. https://*.inclusa.ai) becomes a regex so credentials can be
+  // reflected for any Inclusa subdomain; exact entries stay exact strings.
+  const corsOrigins = config
+    .get<string>(
+      "CORS_ORIGINS",
+      "http://localhost:3000,http://localhost:3001,http://localhost:3002,http://localhost:3003,http://localhost:3004",
+    )
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .map((origin) =>
+      origin.includes("*")
+        ? new RegExp(
+            `^${origin.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\\\*/g, ".*")}$`,
+          )
+        : origin,
+    );
+
   app.enableCors({
-    origin: config
-      .get<string>("CORS_ORIGINS", "http://localhost:3000")
-      .split(",")
-      .map((origin) => origin.trim())
-      .filter(Boolean),
+    origin: corsOrigins,
     credentials: true,
   });
 
