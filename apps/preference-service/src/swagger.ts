@@ -10,6 +10,16 @@ export function setupSwagger(app: INestApplication): void {
     )
     .setVersion("1.0")
     .addBearerAuth()
+    .addBearerAuth(
+      {
+        type: "http",
+        scheme: "bearer",
+        bearerFormat: "JWT",
+        description:
+          "The participantToken returned by POST /sessions/join (session-scoped preferences). Account tokens from identity-service are also accepted for the global profile.",
+      },
+      "participant",
+    )
     .build();
 
   const document = SwaggerModule.createDocument(app, options);

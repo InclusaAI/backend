@@ -12,9 +12,11 @@ export interface ResolvedPreferences {
  * Reads a joining participant's durable accessibility preferences from
  * preference-service, which owns them (ADR-0003: no cross-service DB reads).
  *
- * The joiner's own bearer token is forwarded, so this uses the existing
- * `GET /preferences` endpoint and its existing authorization rather than
- * introducing a service-to-service trust path.
+ * The joiner's own account token is forwarded. With a session id it asks for
+ * the effective per-session preference (session defaults < global profile <
+ * session override, resolved preference-side); without one it asks for the
+ * global profile. Both preference-service response shapes are understood:
+ * the flat account shape and the legacy `{ status, data }` envelope.
  */
 @Injectable()
 export class PreferenceClientService {
@@ -52,35 +54,71 @@ export class PreferenceClientService {
     return "http://localhost:3003";
   }
 
-  async resolveFor(bearerToken?: string): Promise<ResolvedPreferences> {
+  async resolveFor(
+    bearerToken?: string,
+    sessionId?: string,
+  ): Promise<ResolvedPreferences> {
     if (!bearerToken) {
       return PreferenceClientService.DEFAULTS;
     }
 
     const baseUrl = this.preferenceBaseUrl();
+    const paths = sessionId
+      ? [`/preferences/sessions/${sessionId}`, "/preferences"]
+      : ["/preferences"];
 
-    try {
-      const response = await firstValueFrom(
-        this.http.get<ResolvedPreferences>(`${baseUrl}/preferences`, {
-          headers: { Authorization: `Bearer ${bearerToken}` },
-          timeout: 3000,
-        }),
-      );
+    for (const path of paths) {
+      try {
+        const response = await firstValueFrom(
+          this.http.get<any>(`${baseUrl}${path}`, {
+            headers: { Authorization: `Bearer ${bearerToken}` },
+            timeout: 3000,
+          }),
+        );
 
-      return {
-        captionsEnabled: response.data.captionsEnabled,
-        avatarEnabled: response.data.avatarEnabled,
-      };
-    } catch (error) {
-      // Never block someone from joining a live session because a preference
-      // lookup failed; they join with defaults and the next
-      // accessibility.preference.updated event corrects them.
-      this.logger.warn(
-        `Could not resolve preferences for joining participant, using defaults: ${
-          (error as Error).message
-        }`,
-      );
-      return PreferenceClientService.DEFAULTS;
+        const resolved = this.parse(response.data);
+        if (resolved) return resolved;
+      } catch (error) {
+        this.logger.warn(
+          `Could not resolve preferences via ${path}, trying next/defaults: ${
+            (error as Error).message
+          }`,
+        );
+      }
     }
+
+    return PreferenceClientService.DEFAULTS;
+  }
+
+  private parse(body: any): ResolvedPreferences | null {
+    if (!body || typeof body !== "object") return null;
+    const data = body.data ?? body;
+    if (!data || typeof data !== "object") return null;
+
+    const channels: string[] = Array.isArray(data.channels)
+      ? data.channels.map((channel: string) => String(channel).toLowerCase())
+      : [];
+
+    if (
+      typeof data.captionsEnabled !== "boolean" &&
+      typeof data.avatarEnabled !== "boolean" &&
+      channels.length === 0 &&
+      !data.userId &&
+      !data.sessionId &&
+      data.scope === undefined
+    ) {
+      return null;
+    }
+
+    return {
+      captionsEnabled:
+        typeof data.captionsEnabled === "boolean"
+          ? data.captionsEnabled
+          : channels.includes("captions"),
+      avatarEnabled:
+        typeof data.avatarEnabled === "boolean"
+          ? data.avatarEnabled
+          : channels.includes("avatar"),
+    };
   }
 }

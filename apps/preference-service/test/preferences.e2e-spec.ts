@@ -2,6 +2,7 @@ import { Test, TestingModule } from "@nestjs/testing";
 import { INestApplication, ValidationPipe } from "@nestjs/common";
 import * as request from "supertest";
 import * as jwt from "jsonwebtoken";
+import { PARTICIPANT_TOKEN_AUDIENCE } from "@inclusaai/shared-types";
 import { AppModule } from "../src/app.module";
 import { PrismaService } from "../src/prisma/prisma.service";
 
@@ -31,6 +32,8 @@ describe("PreferencesController (e2e)", () => {
 
     prisma = app.get<PrismaService>(PrismaService);
     await prisma.accessibilityPreference.deleteMany({});
+    await prisma.userPreference.deleteMany({});
+    await prisma.sessionPreferenceDefault.deleteMany({});
 
     // Signed with the same secret the service verifies with, and with `sub`
     // as the subject claim — JwtStrategy.validate reads payload.sub.
@@ -43,6 +46,8 @@ describe("PreferencesController (e2e)", () => {
 
   afterAll(async () => {
     await prisma.accessibilityPreference.deleteMany({});
+    await prisma.userPreference.deleteMany({});
+    await prisma.sessionPreferenceDefault.deleteMany({});
     await app.close();
   });
 
@@ -89,6 +94,77 @@ describe("PreferencesController (e2e)", () => {
 
   it("GET /preferences rejects an unauthenticated request", () => {
     return request(app.getHttpServer()).get("/preferences").expect(401);
+  });
+
+  it("POST /preferences with a participant token persists customProfile and derives channels", async () => {
+    const participantToken = jwt.sign(
+      {
+        sub: "participant-e2e",
+        sid: "sess-e2e",
+        uid: userId,
+        captionsEnabled: false,
+      },
+      process.env.PARTICIPANT_TOKEN_SECRET as string,
+      { expiresIn: "1h", audience: PARTICIPANT_TOKEN_AUDIENCE },
+    );
+
+    return request(app.getHttpServer())
+      .post("/preferences")
+      .set("Authorization", `Bearer ${participantToken}`)
+      .send({
+        channels: ["captions"],
+        captionLanguage: "en",
+        customProfile: {
+          captionStyling: { fontSize: "large" },
+          avatarStyling: { signLanguage: "bsl" },
+        },
+      })
+      .expect(201)
+      .then((res) => {
+        expect(res.body.data.channels).toEqual(
+          expect.arrayContaining(["captions", "avatar"]),
+        );
+        expect(res.body.data.captionsEnabled).toBe(true);
+        expect(res.body.data.signLanguage).toBe("BSL");
+        expect(res.body.data.customProfile.captionStyling.fontSize).toBe("large");
+      });
+  });
+
+  it("PUT /preferences/sessions/{id} with scope=defaults seeds session defaults", async () => {
+    const presenterToken = jwt.sign(
+      { sub: "presenter-e2e", email: "p@test.com", role: "presenter" },
+      process.env.JWT_SECRET as string,
+      { expiresIn: "1h" },
+    );
+
+    return request(app.getHttpServer())
+      .put("/preferences/sessions/sess-e2e")
+      .set("Authorization", `Bearer ${presenterToken}`)
+      .send({ scope: "defaults", channels: ["captions"], captionLanguage: "en" })
+      .expect(200)
+      .then((res) => {
+        expect(res.body.scope).toBe("defaults");
+        expect(res.body.sessionId).toBe("sess-e2e");
+      });
+  });
+
+  it("GET /preferences/summary/{id} aggregates the session rows for a presenter", async () => {
+    const presenterToken = jwt.sign(
+      { sub: "presenter-e2e", email: "p@test.com", role: "presenter" },
+      process.env.JWT_SECRET as string,
+      { expiresIn: "1h" },
+    );
+
+    return request(app.getHttpServer())
+      .get("/preferences/summary/sess-e2e")
+      .set("Authorization", `Bearer ${presenterToken}`)
+      .expect(200)
+      .then((res) => {
+        expect(res.body.totalParticipants).toBeGreaterThanOrEqual(1);
+        expect(res.body.features.captions).toBeGreaterThanOrEqual(1);
+        expect(res.body.languages.en).toBeGreaterThanOrEqual(1);
+        expect(res.body.complexity.standard).toBeGreaterThanOrEqual(1);
+      });
   });
 
   // Regression: update() used a plain Prisma update, which throws P2025 when no

@@ -1,10 +1,14 @@
 import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { Type } from "class-transformer";
 import {
   IsArray,
+  IsBoolean,
   IsEnum,
   IsOptional,
   IsString,
+  ValidateNested,
 } from "class-validator";
+import { CustomProfileDto } from "./custom-profile.dto";
 
 /**
  * Accessibility channels a participant may need.
@@ -24,15 +28,17 @@ export enum AccessibilityChannel {
  * another participant's record.
  */
 export class CreatePreferenceDto {
-  @ApiProperty({
-    description: "Accessibility channels this participant needs",
+  @ApiPropertyOptional({
+    description:
+      "Accessibility channels this participant needs. Optional: when omitted, channels are derived from captionsEnabled/avatarEnabled and customProfile (captionStyling -> captions, avatarStyling -> avatar, translation -> translation).",
     enum: AccessibilityChannel,
     isArray: true,
     example: [AccessibilityChannel.CAPTIONS, AccessibilityChannel.AVATAR],
   })
   @IsArray()
   @IsEnum(AccessibilityChannel, { each: true })
-  channels: AccessibilityChannel[];
+  @IsOptional()
+  channels?: AccessibilityChannel[];
 
   @ApiPropertyOptional({ description: "Language for captions", example: "en" })
   @IsString()
@@ -55,4 +61,28 @@ export class CreatePreferenceDto {
   @IsString()
   @IsOptional()
   signLanguage?: string;
+
+  @ApiPropertyOptional({
+    description:
+      "Extended caption/avatar/translation/audio/reading styling (validated, persisted as JSON).",
+    type: CustomProfileDto,
+  })
+  @IsOptional()
+  @ValidateNested()
+  @Type(() => CustomProfileDto)
+  customProfile?: CustomProfileDto;
+
+  @ApiPropertyOptional({
+    description: "Shorthand toggle mapped to the captions channel.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  captionsEnabled?: boolean;
+
+  @ApiPropertyOptional({
+    description: "Shorthand toggle mapped to the avatar channel.",
+  })
+  @IsOptional()
+  @IsBoolean()
+  avatarEnabled?: boolean;
 }

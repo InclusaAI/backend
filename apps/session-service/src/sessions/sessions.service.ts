@@ -916,7 +916,26 @@ export class SessionsService implements OnModuleDestroy {
       }
     }
 
-    const preferences = await this.preferenceClient.resolveFor(bearerToken);
+    let preferences = await this.preferenceClient.resolveFor(
+      bearerToken,
+      session.id,
+    );
+
+    if (!bearerToken && session.accessibility && typeof session.accessibility === "object") {
+      // Anonymous joiners have no global profile to resolve; the presenter's
+      // Accessibility-step configuration is the only preference signal.
+      const accessibility = session.accessibility as Record<string, unknown>;
+      preferences = {
+        captionsEnabled:
+          typeof accessibility.liveCaptions === "boolean"
+            ? accessibility.liveCaptions
+            : preferences.captionsEnabled,
+        avatarEnabled:
+          typeof accessibility.signLanguageAvatar === "boolean"
+            ? accessibility.signLanguageAvatar
+            : preferences.avatarEnabled,
+      };
+    }
     const status =
       session.requireApproval || session.waitingRoomEnabled
         ? "waiting_approval"
