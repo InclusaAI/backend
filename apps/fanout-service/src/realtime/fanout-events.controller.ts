@@ -36,9 +36,10 @@ export class FanoutEventsController {
     @Payload() segment: TranscriptSegmentPayload,
   ): Promise<void> {
     if (!segment?.session_id || typeof segment.text !== "string") {
-      this.logger.warn(
-        "Discarded a transcript segment with no session or text",
-      );
+      // Translation results share this topic (the Aiven topic cap means
+      // ai.translation.result cannot be created). They carry
+      // `translated_text`, not `text`, and are not captions — ignore them
+      // quietly instead of logging a warning for every translated segment.
       return;
     }
 
